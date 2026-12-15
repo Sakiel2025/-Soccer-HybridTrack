@@ -14,6 +14,23 @@
 论文写作 `64.31` / `64.87`，与 `appendix/config_j_mcvc/reports/_sens250/sens250.md` 的 `T2 队色否决单独（入选）` 行逐位一致。
 增益分解：窗口 `30/75→250/450` 约 `+0.92` HOTA；队色否决 `63.745→64.872`(train) / `63.005→64.306`(test)；自适应门控仅 `+0.03`，退场。
 
+## 后续改进（2026-12-15）：MCVC 合并前引入 OSNet 外观重排序与否决（65.805 HOTA）
+
+- **改动原因**：原版 Config J（`64.306`）仅在逐帧跟踪阶段使用了足球微调 `OSNet-x0.75`，而在离线 MCVC 轨迹合并阶段只使用时间、空间与队色规则，未复用外观特征。如果仅在 MCVC 合并完成后再追加外观重连（`64.579`，仅 +0.273），由于 MCVC 已完成的跨球员误合并无法被后置重连纠正，收益受限。本次将微调 `OSNet-x0.75` 外观余弦距离 $d = 1 - f_u \cdot f_v$ **前移至 MCVC 贪心匹配之前**（保留原 250 帧 / 450 像素窗口、队色否决 `kit_veto='any'` 与单入单出并链规则不变），对候选边进行外观加权排序（`0.5 × 原时空分 + 0.5 × (1 − d)`）与距离否决（`d ≥ 0.45`）。
+- **49 段 SoccerNet 测试集消融结果**（与原版 Config J 使用完全相同的 2,701 条冻结轨迹、548,770 个检测框，FP 33,056 / FN 48,833 不变；详见 `reports/pre_mcvc_osnet_ablation.md`）：
+
+| 方案 | HOTA ↑ | 相对原版 | DetA ↑ | AssA ↑ | IDF1 ↑ | ID 切换 ↓ | 选中边数 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `base` · 原版 Config J (MCVC) | 64.306 | 0.000 | 70.134 | 59.082 | 78.191 | 1,770 | 988 |
+| `post` · MCVC 合并后追加外观重连 | 64.579 | +0.273 | 70.134 | 59.581 | 78.836 | 1,725 | — |
+| `veto45` · 仅外观否决（d ≥ 0.45） | 64.733 | +0.427 | 70.134 | 59.865 | 78.845 | 1,744 | 874 |
+| `veto15` · 仅外观否决（d ≥ 0.15） | 65.243 | +0.937 | 70.192 | 60.765 | 78.625 | 1,786 | 588 |
+| `mix15` · 排序 + 否决（d ≥ 0.15） | 65.339 | +1.033 | **70.192** | 60.941 | 78.766 | 1,778 | 589 |
+| `rank` · 仅外观参与排序（w = 0.5） | 65.701 | +1.396 | 70.144 | 61.655 | 80.232 | **1,682** | 980 |
+| **`mix45` · 排序 + 否决（w = 0.5, d ≥ 0.45）** | **65.805** | **+1.499** | 70.150 | **61.845** | **80.295** | 1,685 | 877 |
+
+- **稳定性**：`mix45` 相对原版 Config J 在 49 段上为 **40 升 / 4 降 / 5 平**，逐段等权平均 HOTA 差 **+1.518**（配对 Bootstrap 95% CI `[+0.953, +2.135]`，20,000 次重抽）。原版 Config J（`64.306`）默认代码与配置保持不变，本改进通过独立脚本 `scripts/run_pre_mcvc_osnet.py` 提供。
+
 ## 仓库结构
 
 ```text
@@ -43,6 +60,8 @@ appendix/      论文最终方案的实现与原始报告，见 appendix/README.
 pip install -r requirements.txt
 # 最终方案后处理 + TrackEval
 python appendix/config_j_mcvc/code/aflink_hybrid_eval_v4.py --mcv --kit_labels <labels.json> --results_dir <MOT 目录> --gt_root <GT 根>
+# 2026-12-15 改进版：MCVC 合并前引入 OSNet 重排序与否决（65.805 HOTA）
+python scripts/run_pre_mcvc_osnet.py --results_dir <MOT 目录> --gt_root <GT 根> --kit_labels <labels.json> --feat_dir <OSNet特征目录> --out_dir <输出目录> --osnet_weight 0.5 --osnet_veto 0.45
 # MCVC 本地等价性验证
 python appendix/config_j_mcvc/code/_verify_kit_veto_native.py
 # 消融 / 全量评测
@@ -63,6 +82,7 @@ python scripts/eval_10seq_trackeval.py
 | 文件 | 内容 |
 |---|---|
 | `reports/final_config_j_mcvc.md` | **最终结果入口**：Config J / MCVC 配置、指标、增益分解、层入选判定 |
+| `reports/pre_mcvc_osnet_ablation.md` | **2026-12-15 改进报告**：MCVC 合并前引入 OSNet 外观重排序与否决（65.805 HOTA）消融明细 |
 | `appendix/config_j_mcvc/AFLink改进说明.md` | 改进版 AFLink 原理 / 分层 / 参数速查 / 已否方向（最终口径算法说明，行号指向 `aflink_hybrid_eval_v4.py`） |
 | `appendix/config_j_mcvc/reports/_sens250/sens250.md` | MCVC @250/450 全量敏感性扫描（论文 Table 3-9），最终数字原始出处 |
 | `appendix/config_j_mcvc/reports/_mcv/mcv_boot.md` | MCVC 层选择（150/450 基准窗，历史对照） |
